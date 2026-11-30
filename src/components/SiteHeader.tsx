@@ -24,7 +24,7 @@ export function SiteHeader() {
                  data-[settled=true]:bg-ground/82
                  data-[settled=true]:backdrop-blur-md"
     >
-      <div className="page flex h-full items-center justify-between gap-6">
+      <div className="page flex h-[var(--nav-row)] items-center justify-between gap-6">
         <a
           href="#top"
           className="-my-2 shrink-0 py-2"
@@ -46,9 +46,17 @@ export function SiteHeader() {
           ))}
         </nav>
 
-        <a href="#auction" className="btn-line shrink-0">
+        {/* 2段目（下）に黒い「入札する」が出ているあいだは、こちらは見えなくする。
+            オークションが読めなかったときだけ残る（globals.css の .header-bid-fallback） */}
+        <a href="#auction" className="header-bid-fallback btn-line shrink-0">
           入札する
         </a>
+      </div>
+
+      {/* 2段目: 金額・残り時間・入札する。もとは下端に出していた控えのバー（2026-11-25 ユーザー指定で上へ）。
+          中身は AuctionRoom が #header-sub へ差し込む */}
+      <div className="border-t border-[var(--rule)] bg-ground/92 backdrop-blur-md">
+        <div id="header-sub" className="h-[var(--nav-sub)]" />
       </div>
     </header>
   );

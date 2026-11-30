@@ -36,7 +36,11 @@
   /* 区切り記号「／」の濃度。opacity の掛け算をやめ、ここ一箇所で決める */
   --sep: rgb(22 19 15 / 0.32);
   --page: 78rem;
-  --nav-h: 4.5rem;
+  /* 上の帯の1段目の高さ。--nav-h は帯全体の高さ（入札のページでは下に2段目が付く） */
+  --nav-row: 4.5rem;
+  /* 2段目は、もと下端にあった控えのバーと同じ高さ（ボタン 2.75rem ＋ 上下 0.625rem） */
+  --nav-sub: 4rem;
+  --nav-h: var(--nav-row);
   /* 節の縦のリズムは2値だけ。空白に根拠を持たせる */
   --gap-major: clamp(4.5rem, 9vw, 9rem);
   --gap-minor: clamp(3rem, 5vw, 5rem);
@@ -286,6 +290,33 @@
     background-size: 100% 1px;
   }
 
+  /*
+   * かたちの場面（PC）。地の色のすりガラスを敷き、後ろの立体は位置そのままでぼんやり透かす
+   * （2026-11-25 ユーザー指定。並びの絵と、くっきりした立体がぶつかって見えていた）。
+   * 濃さとぼかしはスマホのカードと同じ値（調整パネルの「カード（スマホ）」）を使う。
+   * スマホはカードの地がその役をするので何もしない。
+   */
+  .shade-ground {
+    position: relative;
+    isolation: isolate;
+  }
+  @media (min-width: 768px) {
+    .shade-ground::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: color-mix(
+        in srgb,
+        var(--color-ground) calc(var(--card-alpha, 0.88) * 100%),
+        transparent
+      );
+      -webkit-backdrop-filter: blur(var(--card-blur, 14px));
+      backdrop-filter: blur(var(--card-blur, 14px));
+    }
+  }
+
   /* スマホの、下から重なってくるカード（components/Card.tsx）。PC ではただの囲み */
   .forms-hold {
     display: none;
@@ -410,4 +441,14 @@
     opacity: 0;
     visibility: hidden;
   }
+}
+
+/* 上の帯: 2段目に黒い「入札する」が出たら、1段目の「入札する」は見えなくする（並びは崩さない。SiteHeader.tsx） */
+:root:has(#header-sub:not(:empty)) .header-bid-fallback {
+  visibility: hidden;
+}
+
+/* 上の帯の2段目（金額と残り時間）があるページだけ、帯全体の高さを2段ぶんにする（SiteHeader.tsx） */
+:root:has(#header-sub) {
+  --nav-h: calc(var(--nav-row) + var(--nav-sub));
 }
