@@ -448,6 +448,15 @@
   visibility: hidden;
 }
 
+/* 上の帯: 2段目が出ているあいだは、スクロール前から帯全体を同じ地の色にする。
+   1段目だけ透けて2段目だけ地があると、色が2つに分かれて見えるため（SiteHeader.tsx） */
+:root:has(#header-sub:not(:empty)) header {
+  background-color: color-mix(in srgb, var(--color-ground) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom-color: var(--rule);
+}
+
 /* 上の帯の2段目（金額と残り時間）があるページだけ、帯全体の高さを2段ぶんにする（SiteHeader.tsx） */
 :root:has(#header-sub) {
   --nav-h: calc(var(--nav-row) + var(--nav-sub));

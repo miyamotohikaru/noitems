@@ -55,9 +55,9 @@ export function SiteHeader() {
 
       {/* 2段目: 金額・残り時間・入札する。もとは下端に出していた控えのバー（2026-11-25 ユーザー指定で上へ）。
           中身は AuctionRoom が #header-sub へ差し込む */}
-      <div className="border-t border-[var(--rule)] bg-ground/92 backdrop-blur-md">
-        <div id="header-sub" className="h-[var(--nav-sub)]" />
-      </div>
+      {/* 1段目と2段目は同じ地の色の1枚に見せる（間の線と2段目だけの地は外した 2026-12-14 ユーザー指定）。
+          地は globals.css の :root:has(#header-sub:not(:empty)) header で帯全体に敷く */}
+      <div id="header-sub" className="h-[var(--nav-sub)]" />
     </header>
   );
 }
