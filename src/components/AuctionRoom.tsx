@@ -360,24 +360,50 @@ export function AuctionRoom({ initial }: { initial: AuctionState }) {
           「前にフッターにあったデザインがすごくオシャレだから、それがそのまま2段目に」） */}
       {subSlot &&
         createPortal(
-          <div className="page flex h-full items-center gap-4">
+          <div className="page flex h-full items-center gap-3 sm:gap-4">
             {/* 左にあった小さい括弧は、1段目のロゴと重なるので外した（2026-11-26 ユーザー指定） */}
-            <div className="flex min-w-0 flex-1 items-baseline gap-4 sm:justify-end">
-              <span className="num text-[1.0625rem] font-light">
-                {yen(state.currentBid)}
-              </span>
-              <span
-                className={`num text-[0.8125rem] ${nearEnd ? "text-alert" : "text-ink/78"}`}
-              >
-                {ended ? (
-                  "終了しました"
-                ) : (
-                  <>
-                    残り <Countdown endsAt={state.endsAt} offsetMs={offset} />
-                  </>
-                )}
-              </span>
-            </div>
+            {/* 最高額・入札数・残り時間を、見出し付きで一目で読めるように並べる（2026-12-11 ユーザー指定） */}
+            <dl className="flex min-w-0 flex-1 items-center sm:justify-end">
+              <div className="header-stat">
+                <dt className="label-jp">
+                  {isHandoff || scheduled
+                    ? "開始価格"
+                    : ended
+                      ? "落札額"
+                      : state.bidCount > 0
+                        ? "最高額"
+                        : "開始価格"}
+                </dt>
+                <dd className="header-stat-value">
+                  {yen(isHandoff || scheduled ? state.startPrice : state.currentBid)}
+                </dd>
+              </div>
+              {/* 件数は Shopify 側にしかないので、逃がすモードでは出さない */}
+              {!isHandoff && (
+                <div className="header-stat">
+                  <dt className="label-jp">入札数</dt>
+                  <dd className="header-stat-value">
+                    {state.bidCount}
+                    <span className="header-stat-unit">件</span>
+                  </dd>
+                </div>
+              )}
+              <div className="header-stat">
+                <dt className={`label-jp ${nearEnd ? "text-alert" : ""}`}>
+                  {scheduled ? "開始まで" : "残り時間"}
+                </dt>
+                <dd className={`header-stat-value ${nearEnd ? "text-alert" : ""}`}>
+                  {ended ? (
+                    "終了"
+                  ) : (
+                    <Countdown
+                      endsAt={scheduled ? state.startsAt : state.endsAt}
+                      offsetMs={offset}
+                    />
+                  )}
+                </dd>
+              </div>
+            </dl>
             {!ended &&
               (isHandoff ? (
                 <a

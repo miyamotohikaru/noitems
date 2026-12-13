@@ -38,8 +38,8 @@
   --page: 78rem;
   /* 上の帯の1段目の高さ。--nav-h は帯全体の高さ（入札のページでは下に2段目が付く） */
   --nav-row: 4.5rem;
-  /* 2段目は、もと下端にあった控えのバーと同じ高さ（ボタン 2.75rem ＋ 上下 0.625rem） */
-  --nav-sub: 4rem;
+  /* 2段目は、見出し＋数字の2行が入る太さ（2026-12-11 最高額・入札数・残り時間を見出し付きにしたので 4rem から太く） */
+  --nav-sub: 4.75rem;
   --nav-h: var(--nav-row);
   /* 節の縦のリズムは2値だけ。空白に根拠を持たせる */
   --gap-major: clamp(4.5rem, 9vw, 9rem);
@@ -451,4 +451,60 @@
 /* 上の帯の2段目（金額と残り時間）があるページだけ、帯全体の高さを2段ぶんにする（SiteHeader.tsx） */
 :root:has(#header-sub) {
   --nav-h: calc(var(--nav-row) + var(--nav-sub));
+}
+
+/* 上の帯の2段目: 最高額・入札数・残り時間。見出しを上、数字を下に置き、細い縦線で区切る（AuctionRoom.tsx） */
+.header-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  border-left: 1px solid var(--rule);
+}
+.header-stat:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.header-stat:last-child {
+  padding-right: 0;
+}
+/* スマホは、入札中の長い金額（¥1,240,000）・残り（1日 02:13:45）・ボタンが1行に収まるよう詰める */
+#header-sub .btn-line {
+  padding-inline: 0.875rem;
+}
+.header-stat .label-jp {
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.header-stat-value {
+  font-family: var(--font-num), var(--font-jp);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.header-stat-unit {
+  margin-left: 0.2em;
+  font-size: 0.75em;
+}
+@media (min-width: 40rem) {
+  .header-stat {
+    padding-inline: 1.5rem;
+  }
+  .header-stat:last-child {
+    padding-right: 1.5rem;
+  }
+  #header-sub .btn-line {
+    padding-inline: 1.35rem;
+  }
+  .header-stat .label-jp {
+    font-size: var(--text-tiny);
+  }
+  .header-stat-value {
+    font-size: 1.375rem;
+  }
 }

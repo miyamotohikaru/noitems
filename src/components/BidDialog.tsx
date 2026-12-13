@@ -314,8 +314,8 @@ export function BidDialog({
           <ul className="mt-5 space-y-2 border-y border-[var(--rule)] py-5 text-[0.8125rem] leading-[1.9] text-ink/78">
             <li>登録は0円です。落札しなかった場合は、何も請求されません。</li>
             <li>
-              落札した場合は、落札額と送料（国内 {yen(state.shippingFee.domestic)}／海外{" "}
-              {yen(state.shippingFee.overseas)}）を、このカードにまとめて請求します。
+              {/* 送料の金額は確定するまで出さない（2026-11-30 ユーザー指定） */}
+              落札した場合は、落札額と送料（別途・配送業者：ヤマト運輸）を、このカードにまとめて請求します。
             </li>
             <li>送り先は、ここで入れた配送先です。</li>
           </ul>
@@ -537,8 +537,7 @@ export function BidDialog({
 
             <p id="bid-help" className="mt-4 text-[0.6875rem] leading-[1.95] text-ink/70">
               入札単位 {yen(state.minIncrement)}／一度の上限 {yen(state.maxBid)}。
-              入札は取り消せません。落札した場合は、ご登録のカードに落札額と送料（国内{" "}
-              {yen(state.shippingFee.domestic)}／海外 {yen(state.shippingFee.overseas)}）をまとめて請求します。
+              入札は取り消せません。落札した場合は、ご登録のカードに落札額と送料（別途）をまとめて請求します。
             </p>
           </fieldset>
         </form>
