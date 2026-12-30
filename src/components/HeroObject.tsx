@@ -444,7 +444,27 @@ export function HeroObject({
       const SWEEP = 0.7;
       /** 1回の組み立てで判定を呼ぶ上限。重くなりすぎないための歯止め */
       const MAX_CHECKS = 260000;
-      let checks = 0;
+      /**
+       * 道筋づくりは重い（判定を数万〜数十万回呼ぶ）。1コマの中でまとめてやると、
+       * iPhone では形が切り替わるたびに画面が止まっていた（2026-12-30 「動きが変わる際にカクつく」）。
+       * そこで、判定を YIELD_EVERY 回呼ぶごとに手を離せる作り（generator）にして、
+       * 毎コマ少しずつ、先回りして進める（下の work()）。
+       * n は1回の組み立てで呼んだ判定の数。組み立てごとに別の入れ物を使う。
+       */
+      const YIELD_EVERY = 32;
+      type Budget = { n: number };
+      type Job<T> = Generator<void, T, void>;
+      /** generator を最後まで一気に回す（「戻す」のボタンのように、その場で答えが要るとき） */
+      const runNow = <T,>(g: Job<T>): T => {
+        const keep = cur.slice();
+        try {
+          let r = g.next();
+          while (!r.done) r = g.next();
+          return r.value;
+        } finally {
+          applyState(keep);
+        }
+      };
 
       const applyState = (st: number[]) => {
         for (let i = 0; i < cur.length; i++) cur[i] = st[i];
@@ -455,17 +475,22 @@ export function HeroObject({
        * 関節 i だけを delta 度ぶん回す。その途中でめり込まないか。
        * 他の関節は st のまま。
        */
-      const sweepClean = (st: number[], i: number, delta: number) => {
+      function* sweepClean(st: number[], i: number, delta: number, b: Budget): Job<boolean> {
         const steps = Math.max(1, Math.ceil(Math.abs(delta) / SWEEP));
         applyState(st);
         for (let n = 1; n <= steps; n++) {
           cur[i] = st[i] + (delta * n) / steps;
           setPose();
-          if (++checks > MAX_CHECKS) return false;
+          if (++b.n > MAX_CHECKS) return false;
           if (hits()) return false;
+          if (b.n % YIELD_EVERY === 0) {
+            yield;
+            // 手を離しているあいだに、画面用の姿へ戻されている。素振りの姿を置き直す
+            applyState(st);
+          }
         }
         return true;
-      };
+      }
 
       /**
        * 「どの関節を、どちら回りに、どの順で回すか」を見つける。
@@ -476,7 +501,7 @@ export function HeroObject({
        *    近道が塞がっていれば、反対回りも試す。
        *    順番に回すかぎり、この道筋は必ず安全。
        */
-      const findRoute = (from: number[], to: number[]) => {
+      function* findRoute(from: number[], to: number[], b: Budget): Job<{ i: number; delta: number }[] | null> {
         const st = from.slice();
         const left: number[] = [];
         for (let i = 0; i < to.length; i++)
@@ -488,7 +513,7 @@ export function HeroObject({
             const d = shortest(st[i], to[i]);
             const back = d > 0 ? d - 360 : d + 360; // 反対回り
             for (const delta of [d, back]) {
-              if (!sweepClean(st, i, delta)) continue;
+              if (!(yield* sweepClean(st, i, delta, b))) continue;
               st[i] += delta;
               route.push({ i, delta });
               left.splice(left.indexOf(i), 1);
@@ -500,7 +525,7 @@ export function HeroObject({
           if (!moved) return null; // どの一本も動かせない
         }
         return route;
-      };
+      }
 
       /**
        * 見つけた道筋に、見せ方（重なり・速さ・行き過ぎ）を付ける。
@@ -558,7 +583,7 @@ export function HeroObject({
        * 重ねた動かし方が、途中で一度でもめり込まないかを通しで確かめる。
        * いちばん速い関節が SWEEP 度進むごとに見る。
        */
-      const planIsClean = (p: Plan): boolean => {
+      function* planIsClean(p: Plan, b: Budget): Job<boolean> {
         let maxSpeed = 0; // 度/秒
         let end = 0;
         for (const m of p.mv) {
@@ -579,11 +604,13 @@ export function HeroObject({
             cur[i] = p.from[i] + m.delta * settle((t - m.at) / m.dur, m.over);
           }
           setPose();
-          if (++checks > MAX_CHECKS) return false;
+          if (++b.n > MAX_CHECKS) return false;
           if (hits()) return false;
+          // ここは毎回すべての関節を置き直すので、戻ってきたあとの置き直しは要らない
+          if (b.n % YIELD_EVERY === 0) yield;
         }
         return true;
-      };
+      }
 
       /**
        * 動かないでいる区間。
@@ -607,26 +634,19 @@ export function HeroObject({
        * 重ねた案がめり込むなら、だんだん順番どおりに落としていく。
        * 最後の段（完全に順番どおり）は道筋そのものなので、まず通る。
        */
-      const planBetween = (
-        from: number[],
-        to: number[],
-        calm = false,
-      ): Plan | null => {
-        const keep = cur.slice();
-        checks = 0;
-        try {
-          const route = findRoute(from, to);
-          if (!route) return null;
-          for (let style = 0; style < 4; style++) {
-            const p = schedule(route, from, to, calm, style);
-            // 最後の段は道筋そのものだが、ここも素通りさせずに確かめる
-            if (planIsClean(p)) return p;
-          }
-          return null;
-        } finally {
-          applyState(keep);
+      function* planJob(from: number[], to: number[], calm = false): Job<Plan | null> {
+        const b: Budget = { n: 0 };
+        const route = yield* findRoute(from, to, b);
+        if (!route) return null;
+        for (let style = 0; style < 4; style++) {
+          const p = schedule(route, from, to, calm, style);
+          // 最後の段は道筋そのものだが、ここも素通りさせずに確かめる
+          if (yield* planIsClean(p, b)) return p;
         }
-      };
+        return null;
+      }
+      const planBetween = (from: number[], to: number[], calm = false) =>
+        runNow(planJob(from, to, calm));
 
       /**
        * 関節の動きは、時間ではなくスクロールで進める。
@@ -657,44 +677,91 @@ export function HeroObject({
       /** motion の位置に、畳まれた塊を置く */
       const anchor = (v: number) => {
         anchorAt = v;
+        legsVer++;
         legs.length = 0;
         // 待ちは手前側にだけ置く。下へのスクロールでは、最初のひと送りから関節も動く
         legs.push({ start: v - 0.6, plan: holdPlan(POSES[0], 0.6), fromIndex: 0, toIndex: 0 });
       };
-      const extendForward = () => {
-        const last = legs[legs.length - 1];
-        for (let n = 0; n < 3; n++) {
-          const t = pickOther(last.toIndex);
-          const p = planBetween(last.plan.to, POSES[t]);
-          if (p) {
-            legs.push({ start: legEnd(last), plan: p, fromIndex: last.toIndex, toIndex: t });
-            return;
-          }
-        }
-        legs.push({
-          start: legEnd(last),
-          plan: holdPlan(last.plan.to, 1),
-          fromIndex: last.toIndex,
-          toIndex: last.toIndex,
-        });
+      /**
+       * 帯の継ぎ足し。毎コマ、描いたあとに少しだけ（WORK_MS まで）進める。
+       * 帯は見ている位置の AHEAD 先・BEHIND 手前まで、前もって用意しておく。
+       * 帯が張り直されたら（「戻す」・手で曲げたとき）、作りかけは捨てる（legsVer で見分ける）。
+       */
+      const WORK_MS = 4;
+      /** 先の用意が尽きかけているときだけ、1コマに使う時間を増やす（尽きると形が止まって待つ） */
+      const WORK_MS_SHORT = 8;
+      const AHEAD = 4;
+      const BEHIND = 3;
+      let legsVer = 0;
+      type Extend = {
+        dir: 1 | -1;
+        ver: number;
+        tries: number;
+        /** 行き先（前へ）／出発点（手前へ）にする形の番号 */
+        pick: number;
+        job: Job<Plan | null>;
       };
-      /** 先頭の手前に「どこかの形 → 先頭の形」を足す。逆にたどれば先頭からそこへほどける */
-      const extendBackward = () => {
-        const first = legs[0];
-        for (let n = 0; n < 3; n++) {
-          const s = pickOther(first.fromIndex);
-          const p = planBetween(POSES[s], first.plan.from);
-          if (p) {
-            legs.unshift({ start: first.start - p.total, plan: p, fromIndex: s, toIndex: first.fromIndex });
-            return;
-          }
+      let extend: Extend | null = null;
+      /** 前へ: 末尾の形 → 別の形。手前へ: 別の形 → 先頭の形（逆にたどれば先頭からそこへほどける） */
+      const startExtend = (dir: 1 | -1, tries: number): Extend => {
+        if (dir === 1) {
+          const last = legs[legs.length - 1];
+          const pick = pickOther(last.toIndex);
+          return { dir, ver: legsVer, tries, pick, job: planJob(last.plan.to, POSES[pick]) };
         }
-        legs.unshift({
-          start: first.start - 1,
-          plan: holdPlan(first.plan.from, 1),
-          fromIndex: first.fromIndex,
-          toIndex: first.fromIndex,
-        });
+        const first = legs[0];
+        const pick = pickOther(first.fromIndex);
+        return { dir, ver: legsVer, tries, pick, job: planJob(POSES[pick], first.plan.from) };
+      };
+      const finishExtend = (x: Extend, p: Plan | null): Extend | null => {
+        if (!p && x.tries < 2) return startExtend(x.dir, x.tries + 1);
+        if (x.dir === 1) {
+          const last = legs[legs.length - 1];
+          legs.push(
+            p
+              ? { start: legEnd(last), plan: p, fromIndex: last.toIndex, toIndex: x.pick }
+              : {
+                  start: legEnd(last),
+                  plan: holdPlan(last.plan.to, 1),
+                  fromIndex: last.toIndex,
+                  toIndex: last.toIndex,
+                },
+          );
+        } else {
+          const first = legs[0];
+          legs.unshift(
+            p
+              ? { start: first.start - p.total, plan: p, fromIndex: x.pick, toIndex: first.fromIndex }
+              : {
+                  start: first.start - 1,
+                  plan: holdPlan(first.plan.from, 1),
+                  fromIndex: first.fromIndex,
+                  toIndex: first.fromIndex,
+                },
+          );
+        }
+        return null;
+      };
+      const work = (v: number) => {
+        const t0 = performance.now();
+        const budget = legEnd(legs[legs.length - 1]) < v + 1.5 ? WORK_MS_SHORT : WORK_MS;
+        const keep = cur.slice();
+        try {
+          while (performance.now() - t0 < budget) {
+            if (extend && extend.ver !== legsVer) extend = null;
+            if (!extend) {
+              // 上端（スクロール0）より手前は見られないので、そこまでは足さない
+              if (legEnd(legs[legs.length - 1]) < v + AHEAD) extend = startExtend(1, 0);
+              else if (legs[0].start > Math.max(v - BEHIND, 0)) extend = startExtend(-1, 0);
+              else break;
+            }
+            const r = extend.job.next();
+            if (r.done) extend = finishExtend(extend, r.value);
+          }
+        } finally {
+          // 素振りで動かした姿を、画面用の姿へ戻す
+          applyState(keep);
+        }
       };
       const playPlan = (p: Plan, lt: number) => {
         joints.forEach((_, i) => {
@@ -704,10 +771,7 @@ export function HeroObject({
         setPose();
       };
       const poseAt = (v: number) => {
-        // 帯の継ぎ足しは重いので、1フレームに1本まで。
-        // 上端（スクロール0）より手前は見られないので、そこまでは足さない
-        if (legEnd(legs[legs.length - 1]) < v + 3) extendForward();
-        else if (legs[0].start > Math.max(v - 3, 0)) extendBackward();
+        // 帯の継ぎ足しはここではしない（描いたあとの work() で少しずつ）
         let leg = legs[0];
         for (const l of legs) {
           if (l.start <= v) leg = l;
@@ -752,9 +816,7 @@ export function HeroObject({
       };
       /** 全部の関節をいっせいに動かす案。めり込まないときだけ返す */
       const together = (from: number[], to: number[]): Plan | null => {
-        const keep = cur.slice();
-        checks = 0;
-        try {
+        {
           const p: Plan = {
             from: from.slice(),
             to: to.slice(),
@@ -767,9 +829,7 @@ export function HeroObject({
             settled: 1,
             total: 1,
           };
-          return planIsClean(p) ? p : null;
-        } finally {
-          applyState(keep);
+          return runNow(planIsClean(p, { n: 0 })) ? p : null;
         }
       };
 
@@ -960,6 +1020,7 @@ export function HeroObject({
         // 曲げ始めた位置で帯を切る
         let k = 0;
         for (let n = 0; n < legs.length; n++) if (legs[n].start <= v0) k = n;
+        legsVer++;
         legs.length = k + 1;
         const leg = legs[k];
         const lt0 = Math.min(Math.max(v0 - leg.start, 0), leg.plan.total);
@@ -1224,6 +1285,8 @@ export function HeroObject({
         }
         pivot.rotation.x = tilt;
         renderer.render(scene, camera);
+        // 描き終えてから、帯の継ぎ足しを少しだけ進める
+        work(motion);
       });
 
       // 開発時だけ、場つなぎの静止画（public/img/form-hero.webp）を焼き直す口を出す。
