@@ -957,6 +957,25 @@ export function HeroObject({
         ray.setFromCamera(ndc, camera);
         return ray.intersectObject(model, true)[0] ?? null;
       };
+      /**
+       * 指やマウスが少し外れていても掴めるように、まわりも探す（2026-12-30「直感的に操作できない」）。
+       * 丸棒は細いので、ぴったり当てないと掴めなかった。
+       * 真ん中で当たらなければ、半径 r の輪の上（8方向×2段）で当たった所のうち、いちばん近いものを使う
+       */
+      const pickNear = (cx: number, cy: number, r: number) => {
+        const direct = pick(cx, cy);
+        if (direct || r <= 0) return direct;
+        for (const k of [0.5, 1]) {
+          for (let a = 0; a < 8; a++) {
+            const t = (a / 8) * Math.PI * 2;
+            const h = pick(cx + Math.cos(t) * r * k, cy + Math.sin(t) * r * k);
+            if (h) return h;
+          }
+        }
+        return null;
+      };
+      /** 掴みのゆとり（px）。指はマウスより大きく取る */
+      const reach = (e: PointerEvent) => (e.pointerType === "mouse" ? 14 : 30);
       /** 画面上の位置（canvas の左上から何px） */
       const toScreen = (v: THREE_T.Vector3, out: THREE_T.Vector2) => {
         const r = el.getBoundingClientRect();
@@ -974,7 +993,70 @@ export function HeroObject({
       type BendMove = { i: number; delta: number };
       /** 曲げ始めた帯の位置・そのときの姿・曲げた手順（どれもぶつからないと確かめた動き） */
       let bend: { v0: number; from: number[]; log: BendMove[] } | null = null;
-      let bendGrab: { i: number; local: THREE_T.Vector3; x: number; y: number } | null = null;
+      let bendGrab: {
+        i: number;
+        local: THREE_T.Vector3;
+        x: number;
+        y: number;
+        /** 指で掴んだか。指は、曲げるのかスクロールなのかを最初の動きで見分ける */
+        touch: boolean;
+        /** 曲げると決まったか（決まるまでは曲げない。指のときだけ使う） */
+        decided: boolean;
+        /** 掴んだ所から指が動いた量（見分けるまでの合計） */
+        sx: number;
+        sy: number;
+        /** いま回している関節。掴んだ部品の関節が動かないときは、手前の関節に替わる */
+        k: number;
+        /**
+         * 触れた時刻（ミリ秒、イベントの timeStamp）。長押しを見分ける。
+         * 処理した時刻で測ると、描画が重くて処理が遅れたときに長押しと取り違える
+         */
+        t0: number;
+      } | null = null;
+      /**
+       * 指で、ここまで動かさずに押さえていたら「長押し」。長押しのあとは縦にも曲げられる。
+       * 長押しでなければ、縦の動きはスクロールに残す（最初の画面は立体が大きく、
+       * 縦に触ると曲がるようにすると、下へ進めなくなるため）
+       */
+      const HOLD_MS = 350;
+      /**
+       * 指の動き (dx, dy) に合わせて、関節を回す。
+       *
+       * 畳まれた塊では、30個のうち19個の関節がどちらへ回しても数度でぶつかって動かない
+       * （2026-12-30 実測）。掴んだ部品の関節だけを回す作りだと、多くの部品が掴んでも動かず、
+       * 「直感的に操作できない」と言われた。
+       * そこで、いま回している関節が動かなければ、根元側へ1つずつさかのぼって、
+       * 指の向きに沿って動かせる関節を探す（根元側を回せば、掴んだ部品も一緒に動く）。
+       * 回せた関節の番号を返す。どれも動かなければ -1
+       */
+      const BEND_SEARCH = 10;
+      const bendBy = (
+        g: { i: number; local: THREE_T.Vector3; k: number },
+        dx: number,
+        dy: number,
+        log: BendMove[],
+      ) => {
+        const d = Math.hypot(dx, dy);
+        if (d < 0.01) return g.k;
+        const tryJoint = (k: number) => {
+          const { tx, ty, len2 } = grabTangent(g, k);
+          if (len2 < 16) return false; // 軸を真上から見ている所。どちらへ回すか決まらない
+          // 指の向きと、その関節で掴んだ点が動く向きがあまりに違うなら使わない
+          if (Math.abs(dx * tx + dy * ty) / (d * Math.sqrt(len2)) < 0.35) return false;
+          const rad = (dx * tx + dy * ty) / len2;
+          const deg = Math.max(-30, Math.min(30, (rad * 180) / Math.PI));
+          const done = turnJoint(k, deg);
+          if (Math.abs(done) < 0.01) return false;
+          log.push({ i: k, delta: done });
+          return true;
+        };
+        if (tryJoint(g.k)) return g.k;
+        for (let k = g.i; k >= 0 && k > g.i - BEND_SEARCH; k--) {
+          if (k === g.k) continue;
+          if (tryJoint(k)) return k;
+        }
+        return -1;
+      };
       /** 離したあと、45度の刻みへ収める動き */
       let snap: { i: number; from: number; to: number; t0: number } | null = null;
       const SNAP_DUR = 0.22;
@@ -983,6 +1065,21 @@ export function HeroObject({
       const grabW = new THREE.Vector3();
       const sa = new THREE.Vector2();
       const sb = new THREE.Vector2();
+      /** 掴んだ点が、関節 k を 1 ラジアン回すと画面でどちらへ何px動くか */
+      const grabTangent = (g: { i: number; local: THREE_T.Vector3 }, k: number) => {
+        const j = joints[k];
+        pivot.updateMatrixWorld(true);
+        j.getWorldPosition(jointW);
+        axisW.setFromMatrixColumn(j.matrixWorld, 2).normalize();
+        grabW.copy(g.local);
+        joints[g.i].localToWorld(grabW);
+        const tan = axisW.clone().cross(grabW.clone().sub(jointW));
+        toScreen(grabW, sa);
+        toScreen(grabW.clone().addScaledVector(tan, 0.01), sb);
+        const tx = (sb.x - sa.x) / 0.01;
+        const ty = (sb.y - sa.y) / 0.01;
+        return { tx, ty, len2: tx * tx + ty * ty };
+      };
       /** 関節 i を、いまの角度から delta 度ぶん回す。ぶつかる手前で止め、実際に回せた量を返す */
       const turnJoint = (i: number, delta: number) => {
         const start = cur[i];
@@ -1069,7 +1166,7 @@ export function HeroObject({
         if (e.button !== 0) return;
         const tg = e.target as Element | null;
         if (blocked(tg)) return;
-        const hit = pick(e.clientX, e.clientY);
+        const hit = pickNear(e.clientX, e.clientY, reach(e));
         if (!hit) return;
         e.preventDefault();
         try {
@@ -1086,7 +1183,18 @@ export function HeroObject({
           const i = o ? joints.indexOf(o) : -1;
           if (i < 0) return;
           if (!bend) bend = { v0: motion, from: cur.slice(), log: [] };
-          bendGrab = { i, local: o!.worldToLocal(hit.point.clone()), x: e.clientX, y: e.clientY };
+          bendGrab = {
+            i,
+            local: o!.worldToLocal(hit.point.clone()),
+            x: e.clientX,
+            y: e.clientY,
+            touch,
+            decided: !touch,
+            sx: 0,
+            sy: 0,
+            k: i,
+            t0: e.timeStamp,
+          };
         }
         root.style.cursor = "grabbing";
       };
@@ -1108,28 +1216,35 @@ export function HeroObject({
         }
         if (bendGrab && bend) {
           const g = bendGrab;
-          const j = joints[g.i];
-          pivot.updateMatrixWorld(true);
-          j.getWorldPosition(jointW);
-          axisW.setFromMatrixColumn(j.matrixWorld, 2).normalize();
-          grabW.copy(g.local);
-          j.localToWorld(grabW);
-          // つかんだ点が、関節を 1 ラジアン回すと画面でどちらへ何px動くか
-          const tan = axisW.clone().cross(grabW.clone().sub(jointW));
-          toScreen(grabW, sa);
-          toScreen(grabW.clone().addScaledVector(tan, 0.01), sb);
-          const tx = (sb.x - sa.x) / 0.01;
-          const ty = (sb.y - sa.y) / 0.01;
-          const len2 = tx * tx + ty * ty;
           const dx = e.clientX - g.x;
           const dy = e.clientY - g.y;
           g.x = e.clientX;
           g.y = e.clientY;
-          if (len2 < 16) return; // 軸を真上から見ている所。どちらへ回すか決まらない
-          const rad = (dx * tx + dy * ty) / len2;
-          const deg = Math.max(-30, Math.min(30, (rad * 180) / Math.PI));
-          const done = turnJoint(g.i, deg);
-          if (done) bend.log.push({ i: g.i, delta: done });
+          if (!g.decided) {
+            // 指は最初の動きで見分ける。
+            //   ・横に動かした、または長押ししてから動かした → 曲げる
+            //   ・長押しせずに縦に動かした → 掴むのをやめてスクロールに任せる
+            //   ・曲げられる関節が見つからない → 同じくスクロールに任せる
+            // （以前は横の動きを、掴んだ部品の関節だけで受けていたので、
+            //   縦に曲がる関節や、畳まれて動かない関節では何も起きなかった）
+            g.sx += dx;
+            g.sy += dy;
+            if (Math.hypot(g.sx, g.sy) < 4) return;
+            const held = e.timeStamp - g.t0 >= HOLD_MS;
+            const k =
+              !held && Math.abs(g.sy) > Math.abs(g.sx) ? -1 : bendBy(g, g.sx, g.sy, bend.log);
+            if (k < 0) {
+              bendGrab = null;
+              commitBend();
+              root.style.cursor = "";
+              return;
+            }
+            g.k = k;
+            g.decided = true;
+            return;
+          }
+          const k = bendBy(g, dx, dy, bend.log);
+          if (k >= 0) g.k = k;
           return;
         }
         // 立体の上では、つかめる手の形に
@@ -1142,7 +1257,7 @@ export function HeroObject({
             hoverQueued = false;
             if (spinDrag || bendGrab) return;
             const over = document.elementFromPoint(x, y);
-            root.style.cursor = !blocked(over) && pick(x, y) ? "grab" : "";
+            root.style.cursor = !blocked(over) && pickNear(x, y, 14) ? "grab" : "";
           });
         }
       };
@@ -1153,7 +1268,7 @@ export function HeroObject({
           spinDrag = null;
         }
         if (bendGrab && bend) {
-          const i = bendGrab.i;
+          const i = bendGrab.k;
           bendGrab = null;
           // 45度の刻みへ収める（決まったポーズはどれもこの刻み）。近い側がぶつかるなら反対側
           const a = cur[i];
@@ -1176,15 +1291,29 @@ export function HeroObject({
         }
         root.style.cursor = "";
       };
+      /**
+       * 指で部品を掴んでいるあいだは、ページをスクロールさせない。
+       * 縦に曲がる関節でも、指の動きがスクロールに取られずに届くように。
+       * 見分けは指が4px動いた所で決まる。ページが動き出す（10px前後）より先なので、
+       * 曲げると決まってから止めれば間に合う。スクロールと決まったら何もしない。
+       * 長押しのあいだは、ページが動き出さないよう先に止めておく
+       */
+      const onTouchMove = (e: TouchEvent) => {
+        const g = bendGrab;
+        if (!g?.touch || !e.cancelable) return;
+        if (g.decided || e.timeStamp - g.t0 >= HOLD_MS) e.preventDefault();
+      };
       if (SPIN || BEND) {
-        // 縦の指の動きはスクロールに残す
+        // 縦の指の動きはスクロールに残す（部品を掴んだときだけ、上の onTouchMove で止める）
         root.style.touchAction = "pan-y pinch-zoom";
+        window.addEventListener("touchmove", onTouchMove, { passive: false });
         window.addEventListener("pointerdown", onDown);
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onUp);
       }
       const removeTouch = () => {
+        window.removeEventListener("touchmove", onTouchMove);
         window.removeEventListener("pointerdown", onDown);
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
