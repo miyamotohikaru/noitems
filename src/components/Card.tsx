@@ -15,6 +15,56 @@ import { cardLayout } from "@/lib/sykim/motion";
  * PC では何もしない（ただの囲み）。見た目は globals.css の .card-m、
  * 透け具合などは調整パネルの「カード（スマホ）」から動かす（lib/sykim/motion.ts の CARD）。
  */
+/**
+ * 後から来たカードにすっかり覆われたカードは、ぼかし（backdrop-filter）を切る。
+ *
+ * カードは止まったまま重なっていくので、下のほうでは3〜4枚がいっせいに、
+ * 動き続ける立体の上でぼかしを毎コマ計算していた。iPhone ではそれが重く、
+ * スクロールがカクついていた（2026-12-30 「一つの線が、かたちを変える」の所で特に）。
+ * 覆われたカードのぼかしは、上のカードのぼかし越しにしか見えないので、切っても見た目は変わらない。
+ * （visibility で隠すと、中の入札ダイアログまで見えなくなるので、ぼかしだけを切る）
+ */
+let coverRaf = 0;
+function markCovered() {
+  coverRaf = 0;
+  const cards = Array.from(document.querySelectorAll<HTMLElement>(".card-m"));
+  const vh = window.innerHeight;
+  const rects = cards.map((c) => c.getBoundingClientRect());
+  // 上の帯の裏は見えないので、見えている範囲は帯の下端から
+  const nav = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+  cards.forEach((c, i) => {
+    const r = rects[i];
+    // 画面に見えている範囲
+    const top = Math.max(r.top, nav);
+    const bottom = Math.min(r.bottom, vh);
+    let covered = bottom <= top; // 画面の外
+    for (let j = i + 1; !covered && j < cards.length; j++) {
+      const n = rects[j];
+      if (n.top <= top + 1 && n.bottom >= bottom - 1) covered = true;
+    }
+    if (covered) c.dataset.covered = "";
+    else delete c.dataset.covered;
+  });
+}
+function askCovered() {
+  if (!coverRaf) coverRaf = requestAnimationFrame(markCovered);
+}
+/** 窓の見張りは全カードで1組。最後のカードが外れたときだけ外す */
+let coverUsers = 0;
+function watchCovered() {
+  if (coverUsers++ === 0) {
+    window.addEventListener("scroll", askCovered, { passive: true });
+    window.addEventListener("resize", askCovered);
+  }
+  askCovered();
+  return () => {
+    if (--coverUsers === 0) {
+      window.removeEventListener("scroll", askCovered);
+      window.removeEventListener("resize", askCovered);
+    }
+  };
+}
+
 export function Card({
   label,
   no,
@@ -44,12 +94,15 @@ export function Card({
       el.style.top = `${Math.min(nav, window.innerHeight * (stop ?? cardLayout.stop) - el.offsetHeight)}px`;
     };
     place();
+    const unwatch = watchCovered();
     const ro = new ResizeObserver(place);
     ro.observe(el);
     window.addEventListener("resize", place);
     window.addEventListener("card-layout", place);
     phone.addEventListener("change", place);
     return () => {
+      unwatch();
+      delete el.dataset.covered;
       ro.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("card-layout", place);

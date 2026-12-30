@@ -7,6 +7,16 @@ function LotName() {
   return <span className="whitespace-nowrap">{site.title}</span>;
 }
 
+/** ◆ はスマホのときだけ改行する印。文章の中に打つだけで済むようにしてある（globals.css の .mobile-break） */
+function lineBreaks(text: string, render: (part: string) => React.ReactNode = (t) => t) {
+  return text.split("◆").map((part, i) => (
+    <span key={i}>
+      {i > 0 && <br className="mobile-break" />}
+      {render(part)}
+    </span>
+  ));
+}
+
 /* ［　］で囲まれた未確定の箇所を、目で拾えるようにしておく */
 function withPlaceholders(text: string) {
   return text.split(/(［[^］]*］|「　　　　　」)/g).map((part, i) => {
@@ -45,7 +55,13 @@ export function Concept() {
   return (
     <section id="concept" className="shade-sheet">
       <div className="page py-[var(--gap-major)]">
-        <SectionHead>{concept.heading}</SectionHead>
+        <SectionHead>
+          {concept.heading.map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
+        </SectionHead>
         {/* 2段に割ると1段26字になり、行末に「ん。」だけが落ちる。単段45字で組む */}
         <div className="mt-12 max-w-[var(--measure)] space-y-9 md:mt-[4.5rem] md:space-y-12">
           {concept.paragraphs.map((block, i) => (
@@ -53,7 +69,7 @@ export function Concept() {
               <p className="prose-jp">
                 {block.map((line) => (
                   <span key={line} className="block">
-                    {line}
+                    {lineBreaks(line)}
                   </span>
                 ))}
               </p>
@@ -122,7 +138,13 @@ export function Faq() {
               <dt className="text-[0.9375rem] font-medium leading-[1.95] tracking-[0.05em]">
                 {item.q}
               </dt>
-              <dd className="prose-jp">{withPlaceholders(item.a)}</dd>
+              <dd className="prose-jp">
+                {item.a.map((line) => (
+                  <span key={line} className="block">
+                    {lineBreaks(line, withPlaceholders)}
+                  </span>
+                ))}
+              </dd>
             </Reveal>
           ))}
         </dl>
